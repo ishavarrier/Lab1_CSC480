@@ -18,17 +18,42 @@ from dataclasses import dataclass
 
 class WizardGreedy(ReasoningWizard):
     def evaluation(self, state: GameState) -> float:
-        portal_locs = state.get_all_tile_locations(Portal)
-        wizard_loc = state.active_entity_location
-        portal_loc = portal_locs[0]
-        dist = -(abs(wizard_loc.row - portal_loc.row) + abs(wizard_loc.col - portal_loc.col))
-        # small random tiebreaker so we don't oscillate between equidistant cells
-        return dist + random.uniform(0, 0.01)
+        wizard_locs = state.get_all_entity_locations(Wizard)
+        if len(wizard_locs) == 0:
+            return -100000   # dead = terrible
+
+        wizard_loc = wizard_locs[0]
+
+        if isinstance(state.tile_grid[wizard_loc.row][wizard_loc.col], Portal):
+            return 100000    # portal = best
+
+        portal_loc = state.get_all_tile_locations(Portal)[0]
+        goblin_locs = state.get_all_entity_locations(Goblin)
+
+        portal_dist = abs(wizard_loc.row - portal_loc.row) + abs(wizard_loc.col - portal_loc.col)
+
+        if goblin_locs:
+            nearest_goblin = min(
+                abs(wizard_loc.row - g.row) + abs(wizard_loc.col - g.col)
+                for g in goblin_locs
+            )
+        else:
+            nearest_goblin = 100
+
+        danger_penalty = 0
+        if nearest_goblin == 1:
+            danger_penalty = 100
+        elif nearest_goblin == 2:
+            danger_penalty = 25
+
+        return -10 * portal_dist + 8 * nearest_goblin - danger_penalty
 
 
 class WizardMiniMax(ReasoningWizard):
     max_depth: int = 2
-    _position_history: list = []  # tracks real wizard positions across turns
+
+    def __init__(self, initial_state: GameState):
+        self._position_history = []
 
     def evaluation(self, state: GameState) -> float:
         wizard_locs = state.get_all_entity_locations(Wizard)
@@ -54,11 +79,27 @@ class WizardMiniMax(ReasoningWizard):
 
         # penalize recently visited positions to break oscillation
         repeat_penalty = 0
-        for i, past_loc in enumerate(reversed(self._position_history)):
-            if wizard_loc == past_loc:
-                repeat_penalty += 30 / (i + 1)
+        if len(self._position_history) >= 1 and wizard_loc == self._position_history[-1]:
+            repeat_penalty += 120
 
-        return -portal_dist * 10 + nearest_goblin * 6 - repeat_penalty
+        if len(self._position_history) >= 2 and wizard_loc == self._position_history[-2]:
+            repeat_penalty += 80
+
+        repeat_penalty += 20 * self._position_history.count(wizard_loc)
+
+        danger_penalty = 0
+        if nearest_goblin == 0:
+            danger_penalty = 100000
+        elif nearest_goblin == 1:
+            danger_penalty = 200
+        elif nearest_goblin == 2:
+            danger_penalty = 60
+
+        stay_penalty = 0
+        if len(self._position_history) >= 1 and wizard_loc == self._position_history[-1]:
+            stay_penalty = 40
+
+        return -12 * portal_dist + 4 * nearest_goblin - repeat_penalty - danger_penalty - stay_penalty
 
     def is_terminal(self, state: GameState) -> bool:
         wizard_locs = state.get_all_entity_locations(Wizard)
@@ -92,18 +133,37 @@ class WizardMiniMax(ReasoningWizard):
         if isinstance(active, Wizard):  # MAX player
             best_score = float('-inf')
             best_action = None
+
+            prev_loc = None
+            if len(self._position_history) >= 2:
+                prev_loc = self._position_history[-2]
+
             for action, next_state in successors:
                 score, _ = self.minimax(next_state, depth - 1)
+
+                next_wizard_locs = next_state.get_all_entity_locations(Wizard)
+                if next_wizard_locs:
+                    next_wizard_loc = next_wizard_locs[0]
+
+                    # penalize stepping back to where we just were
+                    if prev_loc is not None and next_wizard_loc == prev_loc:
+                        score -= 75
+
+                # penalize staying still
+                if action == WizardMoves.STAY:
+                    score -= 40
+
                 if score > best_score:
                     best_score = score
                     best_action = action
+
             return best_score, best_action
 
         else:  # Goblin = MIN player
             best_score = float('inf')
             best_action = None
             for action, next_state in successors:
-                score, _ = self.minimax(next_state, depth - 1)
+                score, _ = self.minimax(next_state, depth)
                 if score < best_score:
                     best_score = score
                     best_action = action
@@ -174,7 +234,11 @@ class WizardAlphaBeta(ReasoningWizard):
             return self.evaluation(state), None
 
         active = state.get_active_entity()
-        successors = self.get_successors(state)
+        successors = list(self.get_successors(state))
+        if isinstance(active, Wizard):
+            successors.sort(key=lambda x: self.evaluation(x[1]), reverse=True)
+        else:
+            successors.sort(key=lambda x: self.evaluation(x[1]))
 
         if isinstance(active, Wizard):  # MAX player
             best_score = float('-inf')
@@ -193,7 +257,7 @@ class WizardAlphaBeta(ReasoningWizard):
             best_score = float('inf')
             best_action = None
             for action, next_state in successors:
-                score, _ = self.alpha_beta_minimax(next_state, depth - 1, alpha, beta)
+                score, _ = self.alpha_beta_minimax(next_state, depth, alpha, beta)
                 if score < best_score:
                     best_score = score
                     best_action = action
