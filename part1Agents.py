@@ -395,13 +395,15 @@ class CrystalSearchWizard(WizardSearchAgent):
 class SuboptimalCrystalSearchWizard(CrystalSearchWizard):
 
     def heuristic(self, target: "SearchState") -> float:
-        remaining = [loc for loc, bit in self.crystal_index.items() 
-                 if not (state.crystals_collected & (1 << bit))]
-    
+        remaining = [
+            loc for loc, bit in self.crystal_index.items()
+            if not (target.crystals_collected & (1 << bit))
+        ]
+
         if not remaining:
-            return self.manhattan(state.wizard_loc, self.portal_loc)
-        
-        to_nearest = min(self.manhattan(state.wizard_loc, c) for c in remaining)
+            return self.manhattan(target.wizard_loc, self.portal_loc)
+
+        to_nearest = min(self.manhattan(target.wizard_loc, c) for c in remaining)
         to_portal = min(self.manhattan(c, self.portal_loc) for c in remaining)
-        
-        return 2.5 * (to_nearest + to_portal)  # multiplier makes it inadmissible
+
+        return 2.5 * (to_nearest + to_portal)
