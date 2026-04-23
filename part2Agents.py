@@ -46,7 +46,7 @@ class WizardGreedy(ReasoningWizard):
         elif nearest_goblin == 2:
             danger_penalty = 25
 
-        return -10 * portal_dist + 8 * nearest_goblin - danger_penalty
+        return -12 * portal_dist + 6 * nearest_goblin - danger_penalty
 
 
 class WizardMiniMax(ReasoningWizard):
@@ -91,7 +91,7 @@ class WizardMiniMax(ReasoningWizard):
         repeat_penalty = 0
         for i, past_loc in enumerate(reversed(self._position_history)):
             if wizard_loc == past_loc:
-                repeat_penalty += 15 / (i + 1)
+                repeat_penalty += 5 / (i + 1)
 
         return -10 * portal_dist + 8 * nearest_goblin + crystal_bonus - danger_penalty - repeat_penalty
 
@@ -138,14 +138,8 @@ class WizardMiniMax(ReasoningWizard):
                 next_wizard_locs = next_state.get_all_entity_locations(Wizard)
                 if next_wizard_locs:
                     next_wizard_loc = next_wizard_locs[0]
-
-                    # light penalty for stepping back to previous square
                     if prev_loc is not None and next_wizard_loc == prev_loc:
-                        score -= 25
-
-                # light penalty for staying still
-                if action == WizardMoves.STAY:
-                    score -= 15
+                        score -= 20
 
                 if (
                     score > best_score
@@ -213,9 +207,9 @@ class WizardAlphaBeta(ReasoningWizard):
         repeat_penalty = 0
         for i, past_loc in enumerate(reversed(self._position_history)):
             if wizard_loc == past_loc:
-                repeat_penalty += 15 / (i + 1)
+                repeat_penalty += 5 / (i + 1)
 
-        return -10 * portal_dist + 8 * nearest_goblin + crystal_bonus - danger_penalty - repeat_penalty
+        return -12 * portal_dist + 6 * nearest_goblin + crystal_bonus - danger_penalty - repeat_penalty
 
     def is_terminal(self, state: GameState) -> bool:
         wizard_locs = state.get_all_entity_locations(Wizard)
@@ -264,14 +258,8 @@ class WizardAlphaBeta(ReasoningWizard):
                 next_wizard_locs = next_state.get_all_entity_locations(Wizard)
                 if next_wizard_locs:
                     next_wizard_loc = next_wizard_locs[0]
-
-                    # light penalty for going back to previous square
                     if prev_loc is not None and next_wizard_loc == prev_loc:
-                        score -= 25
-
-                # light penalty for staying still
-                if action == WizardMoves.STAY:
-                    score -= 15
+                        score -= 20
 
                 if (
                     score > best_score
