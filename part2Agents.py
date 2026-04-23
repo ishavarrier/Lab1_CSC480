@@ -22,28 +22,27 @@ class WizardGreedy(ReasoningWizard):
         wizard_loc = state.active_entity_location
         portal_loc = portal_locs[0]
         dist = -(abs(wizard_loc.row - portal_loc.row) + abs(wizard_loc.col - portal_loc.col))
-        #the reason why included the random is because when two locations were the same distance from the portal, 
-        #it oscillated between those two places
-        return dist  # tiny nudge breaks ties
-    
+        # small random tiebreaker so we don't oscillate between equidistant cells
+        return dist + random.uniform(0, 0.01)
+
+
 class WizardMiniMax(ReasoningWizard):
     max_depth: int = 2
+    _position_history: list = []  # tracks real wizard positions across turns
 
     def evaluation(self, state: GameState) -> float:
         wizard_locs = state.get_all_entity_locations(Wizard)
         if len(wizard_locs) == 0:
-            return float('-inf')
+            return -100000
 
         wizard_loc = wizard_locs[0]
+        if isinstance(state.tile_grid[wizard_loc.row][wizard_loc.col], Portal):
+            return 100000
+
         portal_loc = state.get_all_tile_locations(Portal)[0]
-        crystal_locs = state.get_all_entity_locations(Crystal)
         goblin_locs = state.get_all_entity_locations(Goblin)
 
         portal_dist = abs(wizard_loc.row - portal_loc.row) + abs(wizard_loc.col - portal_loc.col)
-        nearest_crystal = 0 if not crystal_locs else min(
-            abs(wizard_loc.row - c.row) + abs(wizard_loc.col - c.col)
-            for c in crystal_locs
-        )
 
         if goblin_locs:
             nearest_goblin = min(
@@ -53,7 +52,13 @@ class WizardMiniMax(ReasoningWizard):
         else:
             nearest_goblin = 100
 
-        return -portal_dist - 0.1 * nearest_crystal + 2 * nearest_goblin 
+        # penalize recently visited positions to break oscillation
+        repeat_penalty = 0
+        for i, past_loc in enumerate(reversed(self._position_history)):
+            if wizard_loc == past_loc:
+                repeat_penalty += 30 / (i + 1)
+
+        return -portal_dist * 10 + nearest_goblin * 6 - repeat_penalty
 
     def is_terminal(self, state: GameState) -> bool:
         wizard_locs = state.get_all_entity_locations(Wizard)
@@ -68,17 +73,21 @@ class WizardMiniMax(ReasoningWizard):
 
     def react(self, state: GameState) -> WizardMoves:
         self.nodes_expanded = 0
+        # record the wizard's current real position before deciding
+        wizard_locs = state.get_all_entity_locations(Wizard)
+        if wizard_locs:
+            self._position_history.append(wizard_locs[0])
+            if len(self._position_history) > 6:
+                self._position_history.pop(0)
         _, best_action = self.minimax(state, self.max_depth)
         return best_action
-
 
     def minimax(self, state: GameState, depth: int):
         if depth == 0 or self.is_terminal(state):
             return self.evaluation(state), None
-        
+
         active = state.get_active_entity()
-        successors = GameTransitions.get_successors(state)
-        self.nodes_expanded += 1
+        successors = self.get_successors(state)
 
         if isinstance(active, Wizard):  # MAX player
             best_score = float('-inf')
@@ -89,7 +98,7 @@ class WizardMiniMax(ReasoningWizard):
                     best_score = score
                     best_action = action
             return best_score, best_action
-        
+
         else:  # Goblin = MIN player
             best_score = float('inf')
             best_action = None
@@ -101,16 +110,19 @@ class WizardMiniMax(ReasoningWizard):
             return best_score, best_action
 
 
-
 class WizardAlphaBeta(ReasoningWizard):
     max_depth: int = 2
+    _position_history: list = []  # tracks real wizard positions across turns
 
     def evaluation(self, state: GameState) -> float:
         wizard_locs = state.get_all_entity_locations(Wizard)
         if len(wizard_locs) == 0:
-            return float('-inf')
+            return -100000
 
         wizard_loc = wizard_locs[0]
+        if isinstance(state.tile_grid[wizard_loc.row][wizard_loc.col], Portal):
+            return 100000
+
         portal_loc = state.get_all_tile_locations(Portal)[0]
         goblin_locs = state.get_all_entity_locations(Goblin)
 
@@ -124,7 +136,16 @@ class WizardAlphaBeta(ReasoningWizard):
         else:
             nearest_goblin = 100
 
-        return -portal_dist + 2 * nearest_goblin + random.uniform(0, 0.01)
+        crystal_locs = state.get_all_entity_locations(Crystal)
+        crystal_bonus = len(crystal_locs) * -5  # fewer remaining = better
+
+        # penalize recently visited positions to break oscillation
+        repeat_penalty = 0
+        for i, past_loc in enumerate(reversed(self._position_history)):
+            if wizard_loc == past_loc:
+                repeat_penalty += 30 / (i + 1)
+
+        return -portal_dist * 10 + nearest_goblin * 6 + crystal_bonus - repeat_penalty
 
     def is_terminal(self, state: GameState) -> bool:
         wizard_locs = state.get_all_entity_locations(Wizard)
@@ -139,45 +160,47 @@ class WizardAlphaBeta(ReasoningWizard):
 
     def react(self, state: GameState) -> WizardMoves:
         self.nodes_expanded = 0
+        # record the wizard's current real position before deciding
+        wizard_locs = state.get_all_entity_locations(Wizard)
+        if wizard_locs:
+            self._position_history.append(wizard_locs[0])
+            if len(self._position_history) > 6:
+                self._position_history.pop(0)
         _, best_action = self.alpha_beta_minimax(state, self.max_depth)
         return best_action
-
 
     def alpha_beta_minimax(self, state: GameState, depth: int, alpha: float = float('-inf'), beta: float = float('inf')):
         if depth == 0 or self.is_terminal(state):
             return self.evaluation(state), None
 
         active = state.get_active_entity()
-        successors = GameTransitions.get_successors(state)
-        self.nodes_expanded += 1
+        successors = self.get_successors(state)
 
         if isinstance(active, Wizard):  # MAX player
-            #this is comparing alpha to beta, breaking if alpha is greater than beta
-            bestAlphaScore = float('-inf')
+            best_score = float('-inf')
             best_action = None
             for action, next_state in successors:
                 score, _ = self.alpha_beta_minimax(next_state, depth - 1, alpha, beta)
-                if score > bestAlphaScore:
-                    bestAlphaScore = score
+                if score > best_score:
+                    best_score = score
                     best_action = action
-                alpha = max(alpha, bestAlphaScore)
-                if bestAlphaScore >= beta:   # the goblin would never allow this as a minimizerr
+                alpha = max(alpha, best_score)
+                if best_score >= beta:  # prune: goblin would never allow this
                     break
-            return bestAlphaScore, best_action
-    
-        else:  # this is taking care of the minimum value -> breaking if alpha is greater than beta again
-            bestMinScore = float('inf')
+            return best_score, best_action
+
+        else:  # Goblin = MIN player
+            best_score = float('inf')
             best_action = None
             for action, next_state in successors:
-                score, _ = self.alpha_beta_minimax(next_state, depth, alpha, beta)
-                if score < bestMinScore:
-                    bestMinScore = score
+                score, _ = self.alpha_beta_minimax(next_state, depth - 1, alpha, beta)
+                if score < best_score:
+                    best_score = score
                     best_action = action
-                beta = min(beta, bestMinScore)
-                if bestMinScore <= alpha:  # wizard already has something better
+                beta = min(beta, best_score)
+                if best_score <= alpha:  # prune: wizard already has something better
                     break
-            return bestMinScore, best_action
-        
+            return best_score, best_action
 
 
 class WizardExpectimax(ReasoningWizard):
@@ -186,19 +209,32 @@ class WizardExpectimax(ReasoningWizard):
     def evaluation(self, state: GameState) -> float:
         wizard_locs = state.get_all_entity_locations(Wizard)
         if len(wizard_locs) == 0:
-            return float('-inf')  # wizard is dead, worst possible
+            return -100000  # wizard is dead, worst possible
         portal_locs = state.get_all_tile_locations(Portal)
         wizard_loc = wizard_locs[0]
         portal_loc = portal_locs[0]
-        return -(abs(wizard_loc.row - portal_loc.row) + abs(wizard_loc.col - portal_loc.col))
+
+        if isinstance(state.tile_grid[wizard_loc.row][wizard_loc.col], Portal):
+            return 100000
+
+        portal_dist = abs(wizard_loc.row - portal_loc.row) + abs(wizard_loc.col - portal_loc.col)
+        goblin_locs = state.get_all_entity_locations(Goblin)
+
+        if goblin_locs:
+            nearest_goblin = min(
+                abs(wizard_loc.row - g.row) + abs(wizard_loc.col - g.col)
+                for g in goblin_locs
+            )
+        else:
+            nearest_goblin = 100
+
+        return -portal_dist * 10 + nearest_goblin * 6
 
     def is_terminal(self, state: GameState) -> bool:
         wizard_locs = state.get_all_entity_locations(Wizard)
-        #if the wizard is dead, we reached terminal
         if len(wizard_locs) == 0:
             return True
         wizard_loc = wizard_locs[0]
-        #if the wizard has reached a portal - game is also over
         if isinstance(state.tile_grid[wizard_loc.row][wizard_loc.col], Portal):
             return True
         return False
@@ -208,25 +244,22 @@ class WizardExpectimax(ReasoningWizard):
         _, best_action = self.expectimax(state, self.max_depth)
         return best_action
 
-
     def expectimax(self, state: GameState, depth: int):
         if depth == 0 or self.is_terminal(state):
             return self.evaluation(state), None
 
         active = state.get_active_entity()
-        successors = GameTransitions.get_successors(state)
-        self.nodes_expanded += 1
+        successors = self.get_successors(state)
 
         if isinstance(active, Wizard):  # MAX player
-            #this is comparing alpha to beta, breaking if alpha is greater than beta
-            bestAlphaScore = float('-inf')
+            best_score = float('-inf')
             best_action = None
             for action, next_state in successors:
                 score, _ = self.expectimax(next_state, depth - 1)
-                if score > bestAlphaScore:
-                    bestAlphaScore = score
+                if score > best_score:
+                    best_score = score
                     best_action = action
-            return bestAlphaScore, best_action
+            return best_score, best_action
 
         else:  # CHANCE node — average all goblin outcomes
             total = 0
